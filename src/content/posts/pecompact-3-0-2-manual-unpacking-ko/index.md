@@ -2,7 +2,7 @@
 title: "PECompact 3.0.2 Manual Unpacking"
 published: 2024-11-03
 tags: ["PECompact", "Malware Analysis", "Reverse Engineering"]
-category: "Security"
+category: "Malware Analysis"
 lang: "ko"
 urlSlug: "pecompact-3-0-2-manual-unpacking"
 translationKey: "pecompact-3-0-2-manual-unpacking"
