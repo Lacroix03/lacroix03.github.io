@@ -81,3 +81,13 @@ time stamp 는 2014/04/18 UTC로 나온다.
  `DnsFlushResolverCache` 호출은 해당 조건문 바깥에 있다. 따라서 대상 프로세스를 찾지 못해도 시스템의 DNS 확인자 캐시를 비우는 호출로 이어진다. 앞 절의 `hosts` 쓰기와 함께 보면 기존 이름 해석 결과를 캐시에서 제거하려는 동작으로 해석할 수 있다.
 
 ![image.png](/posts/windows-pharming/image-11.png)
+
+## 침해지표
+
+| 유형 | 값 | 의미와 근거 |
+| --- | --- | --- |
+| 원본 SHA-256 | `8d5517a92aa61091a4066a8e718329900ade059536162d0aa3b397188aa55c9f` | PECompact로 패킹된 배포 표본. 원본 분석 기록 및 동일 해시 공개 실행 |
+| 뮤텍스 | `otwycgcgkoswaeimquycgk49` | 정적 코드와 원본 디버거의 호출 인자에서 일치 |
+| 파일명 표식 | `C:\koreaautoup.bmp` · `%LOCALAPPDATA%\VirtualStore\koreaautoup.bmp` | 앞은 코드의 쓰기 대상, 뒤는 원본 분석 환경에서 확인한 위치 |
+| 설치 대상 | `%CommonProgramFiles%\<실행 파일명>` | 자기 복사 경로. 끝 이름은 실행 파일명에 따라 달라짐 |
+| 자동 실행 | `HKLM\Software\Microsoft\Windows\CurrentVersion\Run`의 `koreaautoup` | 복사 대상 전체 경로를 등록 |
