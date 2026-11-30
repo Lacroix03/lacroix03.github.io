@@ -81,3 +81,13 @@ The one-second callback invokes `sub_40647E`, which looks for a process named `A
 The call to `DnsFlushResolverCache` sits outside that conditional block. It therefore runs even when the process lookup fails. Read alongside the earlier writes to `hosts`, this suggests that the sample attempts to clear cached name-resolution results after changing the mappings.
 
 ![image.png](/posts/windows-pharming/image-11.png)
+
+## Indicators of compromise
+
+| Type | Value | Significance and evidence |
+| --- | --- | --- |
+| Original SHA-256 | `8d5517a92aa61091a4066a8e718329900ade059536162d0aa3b397188aa55c9f` | Identifies the PECompact-packed sample in the original analysis and in a public execution report for the same hash. |
+| Mutex | `otwycgcgkoswaeimquycgk49` | The name in the disassembly matches the call argument observed in the debugger. |
+| Filename marker | `C:\koreaautoup.bmp` · `%LOCALAPPDATA%\VirtualStore\koreaautoup.bmp` | The code writes to the first path. The file was found at the second path in the original analysis environment. |
+| Installation path | `%CommonProgramFiles%\<executable filename>` | The sample copies itself to this directory and retains its executable filename. |
+| Autostart registry value | `koreaautoup` under `HKLM\Software\Microsoft\Windows\CurrentVersion\Run` | Stores the full path to the copied executable. |
