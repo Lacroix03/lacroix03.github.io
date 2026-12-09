@@ -165,15 +165,11 @@ Near the end of the loader, a sequence of instructions restores several register
 
 This appears to restore the CPU state used by the loader and transfer control to another code region.
 
-At this point I had evidence that the original code was present in memory. The exact OEP address still required verification.
-
 ## 5. Dumping the image and rebuilding imports
 
 The restored program in memory differs from the packed executable on disk.
 
 Scylla can extract the PE image from process memory and reconstruct its import information.
-
-**[Figure 10. Scylla]**
 
 Scylla provides two operations for this step.
 
