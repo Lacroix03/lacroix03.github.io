@@ -8,10 +8,6 @@ urlSlug: "pecompact-3-0-2-manual-unpacking"
 translationKey: "pecompact-3-0-2-manual-unpacking"
 ---
 
-# index
-
-# PECompact 3.0.2 Manual Unpacking
-
 # 1. 개요
 
 패킹(Packing)은 실행 파일의 크기를 줄이거나 내부 코드 및 데이터를 보호하기 위해 사용되는 기법이다. 악성코드에서는 문자열, Import 정보, 실제 악성 행위가 구현된 코드를 은닉하여 정적 분석을 어렵게 만드는 목적으로도 사용된다.
