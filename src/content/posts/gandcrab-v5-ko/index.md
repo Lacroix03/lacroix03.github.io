@@ -31,15 +31,9 @@ Detect It Easy로 확인해보면 파일 형식은 PE32, 아키텍처는 I386, �
 
 ## 상세 동작 분석
 
-### 중복 실행 확인과 키보드 레이아웃 검사
+### 키보드 레이아웃 검사
 
-먼저 중복실행을 방지하기 위해, `OpenMutexW`로 뮤텍스가 이미 존재하는지 확인한다. 키보드 설정도 읽는다. 
-
-뮤텍스 이름은 `Global\XlAKFoxSKGOfSGOoSFOOFNOLPE`다.
-
-![OpenMutexW와 고정 Global 뮤텍스 이름](/assets/images/malware-analysis/gandcrab/06.png)
-
-그리고 `HKCU\Keyboard Layout\Preload`의 `1`번 값을 읽는데, `00000412`는 현재 PC가 한국어 키보드 레이아웃 설정이라는 것이다. 
+`HKCU\Keyboard Layout\Preload`의 `1`번 값을 읽는데, `00000412`는 현재 PC가 한국어 키보드 레이아웃 설정이라는 것이다. 
 
 ![Keyboard Layout의 Preload 키와 첫 번째 값](/assets/images/malware-analysis/gandcrab/07.png)
 
@@ -51,13 +45,13 @@ Detect It Easy로 확인해보면 파일 형식은 PE32, 아키텍처는 I386, �
 
 ### 킬스위치와 PC별 `.lock` 이름
 
-앞서 본 고정 뮤텍스 외에도, 이 표본은 PC에 따라 이름이 달라지는 뮤텍스를 만든다. 디버거에서 `GetVolumeInformationW`의 대상은 `C:\`이고, 이어지는 문자열 처리 코드에는 볼륨에서 얻은 값과 `ahnlab`이 들어간 서식 문자열이 보인다.
+PC에 따라 이름이 달라지는 뮤텍스를 만든다. 디버거에서 `GetVolumeInformationW`의 대상은 `C:\`이고, 이어지는 문자열 처리 코드에는 볼륨에서 얻은 값과 `ahnlab`이 들어간 서식 문자열이 보인다.
 
 ![C 드라이브의 볼륨 정보를 조회하는 호출](/assets/images/malware-analysis/gandcrab/15.png)
 
 ![볼륨에서 얻은 값과 ahnlab 문자열을 사용하는 wsprintfW 호출](/assets/images/malware-analysis/gandcrab/14.png)
 
-처리가 끝난 뒤 `CreateMutexW`에 전달된 이름은 `Global\8A5BADBEE36955079582.lock`이다. 여기서 `.lock`은 커널 객체 이름의 일부다. 별도의 파일 호출에서는 `CreateFileW`의 인수로 `C:\c6d77140c6d776a770.lock`이 관찰된다. 두 값은 접미사가 같아도 객체 종류와 실제 이름이 다르다.
+처리가 끝난 뒤 `CreateMutexW`에 전달된 이름은 `Global\8A5BADBEE36955079582.lock`이었다.
 
 ![CreateMutexW에 전달된 전역 뮤텍스 이름](/assets/images/malware-analysis/gandcrab/17.png)
 
