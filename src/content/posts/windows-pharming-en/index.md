@@ -10,7 +10,7 @@ translationKey: "windows-pharming"
 
 ## Overview
 
-This Windows pharming sample uses a single value retrieved from an external page to change address mappings for 70 domains, including Korean banks and web portals. The code shows the full sequence: an HTTP request, extraction of a value from the response, and writes to `hosts` and `hosts.ics` that pair that value with each domain. The sample can also download another executable when the user opens a particular page. Without the responses served at the time, I could not establish where bank connections actually went or which additional file was distributed.
+This Windows pharming sample uses a value read from one external page to change the address mappings for 70 Korean bank and web portal domains. The code makes an HTTP request, extracts a value from the response, then writes that value in front of each domain in `hosts` and `hosts.ics`. The sample can also download another executable when the user opens a particular page. Without the responses served at the time, I could not establish where bank connections actually went or which additional file was distributed.
 
 ## Static analysis
 
@@ -26,9 +26,7 @@ The PE timestamp reads April 18, 2014 (UTC).
 
 ## Behavioral analysis
 
-### File size check and duplicate execution control
-
-Early in execution, the sample calls `0x4011C7`, which opens its own executable, divides the file size by 1,024, and compares the integer quotient with 28. The dumped file’s size satisfies the condition for a branch that attempts to halt the system. In that branch, the sample requests activation of `SeShutdownPrivilege` and calls `NtRaiseHardError`.
+### Duplicate execution control
 
 The sample creates a mutex named `otwycgcgkoswaeimquycgk49`.
 
@@ -37,14 +35,6 @@ The sample creates a mutex named `otwycgcgkoswaeimquycgk49`.
 At `0x40160A`, the sample obtains its own PID with `GetCurrentProcessId` and passes it to `OpenProcess`. The access mask `0x1F0FFF` requests full process access (`PROCESS_ALL_ACCESS` in this sample).
 
 ![image.png](/posts/windows-pharming/image-3.png)
-
-Next, `LookupPrivilegeValueA` retrieves the locally unique identifier (LUID) for `SeDebugPrivilege`. The subsequent token privilege request uses this identifier.
-
-![image.png](/posts/windows-pharming/image-4.png)
-
-The arguments to `AdjustTokenPrivileges` include the target token handle and the requested privilege state. Windows can enable the privilege only if the token already holds it. The screenshot shows the request; its outcome is unknown.
-
-![image.png](/posts/windows-pharming/image-5.png)
 
 ### 3. Self-copying and autostart registration
 
@@ -58,11 +48,11 @@ In the decompiled code, the first argument to `SafeFileCopy`, labeled `TrimmedMo
 
 ### 4. Using a Qzone response to remap Korean bank and portal domains
 
-The routine at `0x4026D8` appends `hxxp://kt[.]tobeuapk[.]com/lude.html` to the Internet Explorer executable path and attempts to launch the browser in a hidden window. The malware itself reads its configuration value from `hxxp://user[.]qzone[.]qq[.]com/1055869208`.
+The routine at `0x4026D8` appends `hxxp://kt[.]tobeuapk[.]com/lude.html` to the Internet Explorer executable path and attempts to launch the browser in a hidden window. The malware appears to read `hxxp://user[.]qzone[.]qq[.]com/1055869208` directly to retrieve a configuration value.
 
 The sample decodes the Qzone URL and passes it to `sub_40287F`. A lower-level routine extracts the text between the first two `#` characters in the HTTP response. The return value is stored in `v1`.
 
-The code releases the previous global value, assigns `v1` to `dword_41036E`, and calls `sub_405CB6`. The green annotation in the screenshot shows only part of the account number. The full number recovered from the dump is `1055869208`.
+The code releases the previous global value, assigns `v1` to `dword_41036E`, and calls `sub_405CB6`. The full number recovered from the dump is `1055869208`.
 
 ![image.png](/posts/windows-pharming/image-8.png)
 
@@ -72,13 +62,16 @@ The routine `sub_405CB6` iterates over 70 domains at `0x40F714`. It builds each 
 
 ### 5. Monitoring Internet Explorer and downloading an additional file
 
-The sample registers a timer with an interval of roughly six minutes and enters a message loop. In the screenshot, `GetMessageA(v39, 0, 0, 0)` waits for a message for the current thread and stores it in the `MSG` structure pointed to by `v39`. The timer callbacks perform the checks. The six-minute callback calls the Qzone lookup function at `0x4027EE` again.
+The sample registers a timer with an interval of roughly six minutes and enters a message loop. In the screenshot, `GetMessageA(v39, 0, 0, 0)` waits for a message for the current thread and stores it in the `MSG` structure pointed to by `v39`. The timer callbacks perform the checks.
+
+- `C:\Windows\System32\drivers\etc\hosts`
+- `C:\Windows\System32\drivers\etc\hosts.ics`
+
+Every six minutes, the sample deletes and recreates these two files to update them.
 
 ![image.png](/posts/windows-pharming/image-10.png)
 
 The one-second callback invokes `sub_40647E`, which looks for a process named `AYAgent.aye`, an ESTsoft antivirus process. If the lookup returns a PID, the routine looks for a visible window belonging to that process and attempts to hide it.
-
-The call to `DnsFlushResolverCache` sits outside that conditional block. It therefore runs even when the process lookup fails. Read alongside the earlier writes to `hosts`, this suggests that the sample attempts to clear cached name-resolution results after changing the mappings.
 
 ![image.png](/posts/windows-pharming/image-11.png)
 
