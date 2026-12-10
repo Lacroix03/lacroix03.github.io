@@ -8,31 +8,43 @@ urlSlug: "pecompact-3-0-2-manual-unpacking"
 translationKey: "pecompact-3-0-2-manual-unpacking"
 ---
 
-## 1. Overview
+# index
 
-Executable packers compress a program's code and data. In a malware sample, packing can also hide the strings, imports, and instructions an analyst would ordinarily inspect on disk. In this post, I trace a sample packed with PECompact 3.0.2 from its initial exception handler to the original program, then inspect the recovered image in Scylla and IDA.
+# PECompact 3.0.2 Manual Unpacking
 
-## 2. Identifying the packer
+# 1. Overview
 
-I opened the sample in Detect It Easy (DIE). It identified a 32-bit Windows executable packed with PECompact 3.0.2.
+Packing is a technique used to reduce the size of an executable or protect its code and data. Malware also uses packing to hide strings, import information, and the code that implements its malicious behavior, making static analysis more difficult.
 
-![Detect It Easy identifying the sample as a PECompact executable](/posts/pecompact-3-0-2-manual-unpacking/image.png)
+In this post, I analyze the packer's execution flow in a malware sample packed with PECompact 3.0.2 and examine the original code and import information restored in memory.
 
-Execution begins at the entry point recorded in the packed PE. The code there belongs to the packer. Its loader restores the program in memory, resolves the imports it needs, and transfers control to the program's original entry point (OEP).
+## 2. Checking whether the binary is packed
 
-![Diagram showing the layout and execution flow of a packed executable](/posts/pecompact-3-0-2-manual-unpacking/image-1.png)
+I used Detect It Easy (DIE) to check the basic information about the binary.
 
-Diagram credit · [snova84 on Naver Blog](https://m.blog.naver.com/snova84/223669393425)
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/image.png)
 
-## 3. Tracing the PECompact loader
+The binary is a 32-bit Windows executable packed with PECompact 3.0.2.
 
-### 3.1. The entry point and SEH registration
+When the packed binary runs, the packer's loader code executes first. The loader restores the compressed code and data in memory, processes the imports needed to run the program, and then passes control to the original program.
 
-I opened the sample in x32dbg. At the packed entry point, `0x00401000`, the first instructions install a structured exception handling (SEH) record.
+![Source: Naver Blog [https://m.blog.naver.com/snova84/223669393425](https://m.blog.naver.com/snova84/223669393425)](/posts/pecompact-3-0-2-manual-unpacking/image-1.png)
 
-![SEH registration at the packed entry point in x32dbg](/posts/pecompact-3-0-2-manual-unpacking/image-2.png)
+Source: Naver Blog [https://m.blog.naver.com/snova84/223669393425](https://m.blog.naver.com/snova84/223669393425)
 
-```asm
+It is therefore important to distinguish the entry point seen in the packed file from the OEP (Original Entry Point), where the original program begins execution.
+
+## 3. PECompact loader analysis
+
+### 3.1. Entry point and SEH registration
+
+I used x32dbg to inspect the binary's entry point.
+
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/image-2.png)
+
+At the entry point, `0x00401000`, I found the following code.
+
+```nasm
 mov eax, 00425988h
 push eax
 push dword ptr fs:[0]
@@ -41,41 +53,67 @@ xor eax, eax
 mov dword ptr ds:[eax], ecx
 ```
 
-On 32-bit x86 Windows, the FS segment provides access to the Thread Environment Block (TEB). `FS:[0]` points to the first record in the current thread's exception handler chain. If a handler asks Windows to continue searching, Windows follows the link to the next record.
+This code accesses `FS:[0]` to register a new SEH (Structured Exception Handling) record. It then sets EAX to zero and attempts to write data to that address. This raises an access violation (0xC0000005).
 
-```c
+- What is SEH?
+    
+    It is the exception handling system provided by Windows. 
+    
+    When an exception occurs while a process is running, the OS lets the process handle it. If the process has an exception handler and handles the exception, execution continues. Otherwise, the OS invokes the default exception handler and terminates the process.
+    
+    During debugging, the debugger has control over almost every aspect of the process being debugged, including exception handling. It can handle an exception itself or let the process handle it if the process already has an SEH handler for it.
+    
+
+SEH is organized as a chain. If the first exception handler cannot handle the exception, it passes to the next handler. The chain is implemented as a linked list of Exception Registration Record structures.
+
+On 32-bit Windows, the FS segment register is used to access the TEB (Thread Environment Block), and `FS:[0]` points to the current thread's Exception Registration Record.
+
+An Exception Registration Record has the following structure.
+
+```
 typedef struct _EXCEPTION_REGISTRATION_RECORD {
     struct _EXCEPTION_REGISTRATION_RECORD *Next;
     PEXCEPTION_ROUTINE Handler;
 } EXCEPTION_REGISTRATION_RECORD;
 ```
 
-The loader pushes the new handler address and then the previous head of the chain. At that point ESP points to a record with the previous head in `Next` and `0x00425988` in `Handler`. Writing ESP to `FS:[0]` installs it. The SEH chain view in x32dbg shows the new handler.
+Next is the address of the previous Exception Registration Record. Handler is the address of the exception handling function called when an exception occurs.
 
-![Handler 0x00425988 at the head of the SEH chain](/posts/pecompact-3-0-2-manual-unpacking/image-3.png)
+The code at the entry point saves the existing SEH record and the address of the new handler on the stack, then sets `FS:[0]` to the current value of ESP.
 
-The loader then clears EAX and tries to write ECX to address zero, raising an access violation (`0xC0000005`). The debugger receives the first notification. Passing the exception to the program lets Windows dispatch it to the handler. This explains a transition that is easy to miss when reading the disassembly alone. The faulting instruction contains no branch to `0x00425988`.
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/image-3.png)
 
-### 3.2. How the handler rewrites the faulting instruction
+When I checked the SEH chain, I found that `0x00425988` had been registered as the new exception handler.
 
-I set a breakpoint at `0x00425988` and inspected the handler and its arguments when Windows dispatched the exception.
+I found that PECompact deliberately raises an exception like this and uses the registered exception handler to redirect execution.
 
-![Disassembly of the exception handler at 0x00425988](/posts/pecompact-3-0-2-manual-unpacking/image-4.png)
+The transfer takes place through the operating system's exception handling mechanism, which makes it harder to follow in static analysis than a conventional JMP or CALL. Dynamic analysis is therefore needed to trace what happens.
 
-![The four handler arguments on the stack](/posts/pecompact-3-0-2-manual-unpacking/handler-arguments.png)
+### 3.2. The exception handler and self-modifying code
 
-The handler receives four arguments.
+I set a breakpoint on the registered exception handler and inspected the code.
+
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/image-4.png)
+
+At this point, the function arguments are laid out as shown below.
+
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/handler-arguments.png)
+
+The SEH exception handler function is defined as follows.
 
 ```c
-EXCEPTION_DISPOSITION _except_handler(
-    EXCEPTION_RECORD *pRecord,
-    EXCEPTION_REGISTRATION_RECORD *pFrame,
-    CONTEXT *pContext,
-    PVOID pDispatcherContext
-);
+EXCEPTION_DISPOSITION _except_handler
+(
+			EXCEPTION_RECORD    *pRecord,
+			EXCEPTION_REGISTRATION_RECORD    *pFrame,
+			CONTEXT   *pContext,
+			PVOID    pValue
+); 
 ```
 
-The first argument points to an `EXCEPTION_RECORD`. On x86 its fields have the following offsets.
+The exception handler's first argument is a pointer to an EXCEPTION_RECORD structure.
+
+On a 32-bit system, the main fields of EXCEPTION_RECORD are as follows.
 
 | Offset | Field |
 | --- | --- |
@@ -86,40 +124,52 @@ The first argument points to an `EXCEPTION_RECORD`. On x86 its fields have the f
 | 0x10 | NumberParameters |
 | 0x14 | ExceptionInformation |
 
-In this run, the record starts at `0x001AFAB8`. Its `ExceptionCode` is `0xC0000005`, and its `ExceptionAddress` is `0x00401016`, the address of the instruction that attempted the write.
+Looking at the record in memory, I could see that ExceptionCode was `0xC0000005` and ExceptionAddress was `0x00401016`.
 
-![Exception code and faulting instruction address in the exception record](/posts/pecompact-3-0-2-manual-unpacking/exception-record.png)
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/exception-record.png)
 
-The handler follows the pointer from the stack, reads the faulting instruction's address, and writes to that address.
+From this, we can infer that the code reads the ExceptionAddress field of EXCEPTION_RECORD to obtain the address of the instruction that raised the exception.
 
-```asm
-mov edx, dword ptr ss:[esp+4]    ; [esp+4] holds 0x001AFAB8
-mov edx, dword ptr ds:[edx+C]    ; read ExceptionAddress at 0x001AFAC4
+Inside the handler, the following instructions access the exception information passed to it.
+
+```nasm
+mov edx, dword ptr ss:[esp+4]    ; esp+4 = 0x1AFAB8(EXCEPTION_RECORD)
+mov edx, dword ptr ds:[edx+C]    ; edx+C = 0x1AFA88+0xC(ExceptionAddress)
 ```
 
-```asm
+The handler then changes the contents of that memory location. This is self-modifying code.
+
+```nasm
 mov byte ptr ds:[edx], E9
 ```
 
-The two memory captures show the first byte at `0x00401016` changing from `89` to `E9`, the opcode for a jump with a 32-bit relative displacement. The handler then writes the displacement into the next four bytes.
+E9 is the opcode for jmp. 
 
-![Bytes at 0x00401016 before the handler patches the instruction](/posts/pecompact-3-0-2-manual-unpacking/before-patch.png)
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/before-patch.png)
 
-![The first byte at 0x00401016 after the handler writes E9](/posts/pecompact-3-0-2-manual-unpacking/after-opcode-write.png)
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/after-opcode-write.png)
 
-Once both writes are complete, x32dbg decodes the instruction at `0x00401016` as `jmp 0x004259AB`. The instruction on disk at the same location was `mov dword ptr ds:[eax], ecx`.
+With self-modifying code, the instructions on disk can differ from the instructions actually executed in memory, so the changes need to be tracked during dynamic analysis.
 
-![The patched instruction decoded as a jump to 0x004259AB](/posts/pecompact-3-0-2-manual-unpacking/patched-jump.png)
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/patched-jump.png)
 
-The handler ends with `xor eax, eax` and `ret`, returning `ExceptionContinueExecution` (0). In this trace the saved EIP still points to `0x00401016`. When Windows resumes that context, the CPU executes the newly written jump and reaches the loader decoder.
+When I followed the code in the disassembler, I could see that the instruction that originally raised the exception, `mov dword ptr ds:[eax], ecx`, had changed to `jmp 0x004259AB`.
 
-### 3.3. The loader decoder
+To summarize,
 
-![The loader decoder's call to VirtualAlloc](/posts/pecompact-3-0-2-manual-unpacking/decoder-allocation.png)
+The PECompact packer uses SEH to control the program's execution flow. It first registers a function as an exception handler, then deliberately raises an access violation to pass control to that handler.
 
-The decoder calls `VirtualAlloc` to allocate a buffer. The `dwSize` argument specifies its size in bytes.
+The exception handler uses self-modifying code to change the original instruction to `JMP 0x004259AB`. Once exception handling finishes and execution returns to the context in which the exception occurred, the CPU executes the instruction now at the faulting address, `JMP 0x004259AB`.
 
-```c
+### 3.3. Analyzing the loader decoder
+
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/decoder-allocation.png)
+
+The code in this region calls the VirtualAlloc API.
+
+VirtualAlloc allocates dwSize bytes of virtual memory. Its function prototype is shown below.
+
+```
 LPVOID VirtualAlloc(
     LPVOID lpAddress,
     SIZE_T dwSize,
@@ -128,73 +178,83 @@ LPVOID VirtualAlloc(
 );
 ```
 
-The next routine reads the packed loader and writes its output into the new buffer.
+After allocating this space, the code decompresses the packed loader into it.
 
-![Conditional branches and byte operations in the decompression routine](/posts/pecompact-3-0-2-manual-unpacking/loader-decompression.png)
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/loader-decompression.png)
 
-The routine calls `0x0042593A` repeatedly and uses conditional branches such as `jae` and `jne` to revisit earlier instructions. The data movement helps explain what the loop does. `lodsb` reads a byte from the address in ESI into AL, and `stosb` writes AL to the address in EDI.
+A look at the code shows repeated calls to the function at `42593A` and a loop that uses conditional branches such as `jae` and `jne`. The routine also uses stosb and lodsb to read data from the memory pointed to by esi and write data to the memory pointed to by edi.
 
-EDI points into the newly allocated buffer, and the decoder later calls the code written there. Together, those observations suggest that the routine seen at `0x004258C8` decompresses the loader. I used Ctrl+F9 in x32dbg to run to the routine's return. The previously empty buffer now contained the bytes shown below.
+In particular, edi holds the address of the memory region allocated earlier. From this we can see that the routine reads existing data, performs a series of operations on it, and writes the result into the newly allocated region.
 
-![The allocated buffer after the decoder has written the loader into it](/posts/pecompact-3-0-2-manual-unpacking/decoded-loader.png)
+The loop, the pattern of memory reads and writes, and the fact that the result is stored in newly allocated memory suggest that the function at `0x4258c8` is a decompression routine.
 
-### 3.4. The primary loader
+Pressing Ctrl+F9 to run to the end of the decompression routine shows that the previously empty region has been filled with data, as shown below. 
 
-At `0x00425A26`, the decoder executes `call edi`, invoking the primary loader in the new memory region. This is where the sample starts restoring the original program's code and data.
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/decoded-loader.png)
 
-![The decoder invoking the recovered primary loader with call edi](/posts/pecompact-3-0-2-manual-unpacking/primary-loader-call.png)
+### 3.4. Analyzing the primary loader
 
-The primary loader decompresses the program and fills in its import address table (IAT). Both calls are visible in the disassembly below.
+After the loader has been decompressed, execution moves to this region of virtual memory. This is where the actual code is restored.
 
-![Calls to the decompression and import-resolution routines in the primary loader](/posts/pecompact-3-0-2-manual-unpacking/primary-loader-routines.png)
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/primary-loader-call.png)
 
-After decompression, x32dbg's string search finds `SeDebugPrivilege`, `CommonProgramFiles`, and other strings referenced by the recovered code.
+The loader's work falls into two main stages, decompression and IAT reconstruction.
 
-![Privilege and file path strings visible after decompression](/posts/pecompact-3-0-2-manual-unpacking/restored-strings.png)
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/primary-loader-routines.png)
 
-The import-resolution routine calls `GetProcAddress`. In the capture below, EAX holds the address of `Process32First`. The following `mov [esi], eax` and `mov [edx], eax` instructions write that address to memory.
+Searching for strings after the decompression routine has run shows that they have been restored, as seen below.
 
-![Stores of the address returned by GetProcAddress](/posts/pecompact-3-0-2-manual-unpacking/import-resolution.png)
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/restored-strings.png)
 
-![Resolved function addresses in the IAT memory dump](/posts/pecompact-3-0-2-manual-unpacking/iat-entries.png)
+The IAT reconstruction routine uses the GetProcAddress API. The actual function addresses can be seen being stored below.
 
-## 4. Confirming recovery of the original code
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/import-resolution.png)
 
-![HTTP headers and domain strings referenced by instructions in the restored program](/posts/pecompact-3-0-2-manual-unpacking/program-strings.png)
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/iat-entries.png)
 
-The restored instructions now reference recognizable program data, including HTTP headers and domain names. To see how execution reaches this code, I followed the primary loader back to its caller.
+## 4. Checking that the original code has been restored
 
-![The decoder restoring registers before its final jmp eax](/posts/pecompact-3-0-2-manual-unpacking/loader-handoff.png)
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/program-strings.png)
 
-When the primary loader returns, execution resumes at the instruction after the decoder's `call edi`. The decoder saves the destination in EAX with `mov eax, esi`, restores registers from the stack, and transfers control to the original program with `jmp eax` at `0x00425A4A`.
+After the loader runs, the strings are visible again.
 
-## 5. Dumping the image and rebuilding imports
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/loader-handoff.png)
 
-The unpacked code is now present in process memory. I used Scylla to capture the PE image and reconstruct the import information for the file on disk.
+Toward the end, the code restores several registers from the stack and then performs a jump.
 
-| Scylla operation | Purpose |
+## 5. Dumping memory and reconstructing import information
+
+The original program restored in process memory has a different form from the packed binary on disk.
+
+Scylla can extract this in-memory PE image and reconstruct its import information.
+
+Dump and Fix Dump perform the following operations.
+
+| Function | Description |
 | --- | --- |
-| Dump | Writes the PE image from process memory to a file |
-| Fix Dump | Rebuilds the import-related structures in the dumped PE |
+| Dump | Extracts the PE image from process memory to a file |
+| Fix Dump | Reconstructs the import-related structures in the dumped PE file |
 
-The live IAT contains function addresses resolved for this process. DLL load addresses can change between runs under ASLR, and packing can remove or alter the original import directory. Scylla maps the resolved addresses back to their DLLs and functions so the reconstructed file can describe its imports.
+The in-memory IAT can contain the actual virtual addresses of API functions resolved during execution.
 
-![Scylla's import tree and results for the dumped sample](/posts/pecompact-3-0-2-manual-unpacking/scylla-imports.png)
+These addresses can change with ASLR and with the locations where DLLs are loaded. Packing can also remove or alter the original Import Directory.
 
-Scylla shows an OEP of `0x004098E0` and an IAT starting at `0x0040E000`. Its log reports 96 valid APIs and zero missed APIs.
+Reconstructing the imports records the DLL and function information corresponding to these memory addresses in the PE structure.
 
-## 6. Inspecting the dump in IDA
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/scylla-imports.png)
 
-![Function list and disassembly from the recovered PE in IDA](/posts/pecompact-3-0-2-manual-unpacking/ida-dump.png)
+## 6. Opening the dump in IDA
 
-I opened the dump in IDA and inspected the recovered functions. The selected function, `sub_409A90`, takes an argument from the stack, stores it in a global variable, and returns. With the original instructions available, individual functions can now be analyzed directly.
+![image.png](/posts/pecompact-3-0-2-manual-unpacking/ida-dump.png)
+
+When I opened it in IDA, it decompiled correctly. With the original code restored, the binary can now be analyzed to see what the program actually does.
 
 ## References
 
-[ggn0 on Tistory](https://ggn0.tistory.com/101)
+[https://ggn0.tistory.com/101](https://ggn0.tistory.com/101)
 
-[nopsled on Tistory](https://nopsled.tistory.com/87)
+[https://nopsled.tistory.com/87](https://nopsled.tistory.com/87)
 
-[snova84 on Naver Blog](https://m.blog.naver.com/snova84/223669393425)
+[https://m.blog.naver.com/snova84/223669393425](https://m.blog.naver.com/snova84/223669393425)
 
-[Bitsum's PECompact loader documentation](https://bitsum.com/pec2av.htm)
+[https://bitsum.com/pec2av.htm?utm_source=chatgpt.com](https://bitsum.com/pec2av.htm?utm_source=chatgpt.com)
