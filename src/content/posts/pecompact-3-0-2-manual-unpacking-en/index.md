@@ -8,10 +8,6 @@ urlSlug: "pecompact-3-0-2-manual-unpacking"
 translationKey: "pecompact-3-0-2-manual-unpacking"
 ---
 
-# index
-
-# PECompact 3.0.2 Manual Unpacking
-
 # 1. Overview
 
 Packing is a technique used to reduce the size of an executable or protect its code and data. Malware also uses packing to hide strings, import information, and the code that implements its malicious behavior, making static analysis more difficult.
